@@ -22,7 +22,8 @@
 #define OB_BSAHEADER_FILEID  0x00415342 //!< Magic for Oblivion BSA, the literal string "BSA\0".
 #define F4_BSAHEADER_FILEID  0x58445442	//!< Magic for Fallout 4 BA2, the literal string "BTDX".
 #define OB_BSAHEADER_VERSION 0x67 //!< Version number of an Oblivion BSA
-#define F3_BSAHEADER_VERSION 0x68 //!< Version number of a Fallout 3 BSA
+#define F3_BSAHEADER_VERSION 0x68 //!< Version number of a Fallout 3, Fallout: New Vegas or Skyrim BSA
+#define SSE_BSAHEADER_VERSION 0x69 //!< Version number of a Skyrim Special Edition BSA (24-byte folder records, LZ4 frames)
 #define F4_BSAHEADER_VERSION   0x01 //!< Version number of a Fallout 4 BA2
 #define SF_BSAHEADER_VERSION2  0x02 //!< Version number of a Starfield BA2 (extra 8 header bytes)
 #define SF_BSAHEADER_VERSION3  0x03 //!< Version number of a Starfield BA2 (extra 8 header bytes + compression method)
@@ -61,7 +62,7 @@
 #define OB_BSAFILE_SIZEMASK 0x3fffffff //!< Bit mask with OBBSAFileInfo::sizeFlags to get the size of the file
 
 /* Record flags */
-#define OB_BSAFILE_FLAG_COMPRESS 0xC0000000 //!< Bit mask with OBBSAFileInfo::sizeFlags to get the compression status
+#define OB_BSAFILE_FLAG_COMPRESS 0x40000000 //!< Bit mask with OBBSAFileInfo::sizeFlags: compression is the opposite of the archive default (bit 31 is unrelated)
 
 //! The header of an Oblivion BSA.
 /*!
@@ -105,6 +106,15 @@ struct OBBSAFolderInfo
 	quint64 hash; //!< Hash of the folder name
 	quint32 fileCount; //!< Number of files in folder
 	quint32 offset; //!< Offset to name of this folder
+};
+
+//! Info for a folder inside a Skyrim Special Edition BSA
+struct SSEBSAFolderInfo
+{
+	quint64 hash; //!< Hash of the folder name
+	quint32 fileCount; //!< Number of files in folder
+	quint32 padding;
+	quint64 offset; //!< Offset to name of this folder
 };
 
 //! The header of a Morrowind BSA
@@ -320,6 +330,11 @@ protected:
 	
 	qint64 numFiles = 0;
 	int filesScanned = 0;
+
+	//! Whether this is a BA2 (Fallout 4 and later) rather than a BSA
+	bool isBA2 = false;
+	//! Whether compressed files are LZ4 frames (Skyrim SE) rather than zlib
+	bool lz4Frames = false;
 
 	//! BA2 compression method, BA2_COMPRESSION_ZLIB or BA2_COMPRESSION_LZ4
 	quint32 ba2Compression = BA2_COMPRESSION_ZLIB;

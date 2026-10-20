@@ -2,6 +2,7 @@
 #include "dds.h"
 #include "zlib/zlib.h"
 #include "lz4/lib/lz4.h"
+#include "lz4/lib/lz4frame.h"
 
 #include <QByteArray>
 #include <QCursor>
@@ -13,6 +14,12 @@
 #include <QSet>
 #include <QUrl>
 
+#include <cstddef>
+#include <cstring>
+
+static_assert( sizeof( OBBSAFolderInfo ) == 16, "OBBSAFolderInfo must be 16 bytes" );
+static_assert( sizeof( SSEBSAFolderInfo ) == 24, "SSEBSAFolderInfo must be 24 bytes" );
+static_assert( offsetof( OBBSAFolderInfo, fileCount ) == offsetof( SSEBSAFolderInfo, fileCount ), "folder file count offsets differ" );
 static_assert( sizeof( F4BSAHeader ) == 16, "F4BSAHeader must be 16 bytes" );
 static_assert( sizeof( F4GeneralInfo ) == 36, "F4GeneralInfo must be 36 bytes" );
 static_assert( sizeof( F4TexInfo ) == 24, "F4TexInfo must be 24 bytes" );
@@ -386,7 +393,7 @@ bool BSA::canOpen( const QString & fn )
 			if ( f.read( (char *)&version, sizeof( version ) ) != 4 )
 				return false;
 
-			return (version == OB_BSAHEADER_VERSION || version == F3_BSAHEADER_VERSION);
+			return (version == OB_BSAHEADER_VERSION || version == F3_BSAHEADER_VERSION || version == SSE_BSAHEADER_VERSION);
 		} else {
 			return magic == MW_BSAHEADER_FILEID;
 		}
@@ -414,6 +421,8 @@ bool BSA::open()
 
 			if ( !isBA2Version( version ) )
 				throw QString( "file version" );
+
+			isBA2 = true;
 
 			F4BSAHeader header;
 			if ( bsa.read( (char *)&header, sizeof( header ) ) != sizeof( header ) )
@@ -531,9 +540,10 @@ bool BSA::open()
 		}
 		// From NifSkope
 		else if ( magic == OB_BSAHEADER_FILEID ) {
-			bsa.read( (char*)&version, sizeof( version ) );
+			if ( bsa.read( (char*)&version, sizeof( version ) ) != sizeof( version ) )
+				throw QString( "file version" );
 
-			if ( version != OB_BSAHEADER_VERSION && version != F3_BSAHEADER_VERSION )
+			if ( version != OB_BSAHEADER_VERSION && version != F3_BSAHEADER_VERSION && version != SSE_BSAHEADER_VERSION )
 				throw QString( "file version" );
 
 			OBBSAHeader header;
@@ -550,11 +560,17 @@ bool BSA::open()
 
 			compressToggle = header.ArchiveFlags & OB_BSAARCHIVE_COMPRESSFILES;
 
-			if ( version == F3_BSAHEADER_VERSION ) {
+			// Fallout 3 onwards: flag 0x100 prefixes each file's data with its full path
+			// (in Oblivion the same flag means something else)
+			if ( version == F3_BSAHEADER_VERSION || version == SSE_BSAHEADER_VERSION ) {
 				namePrefix = header.ArchiveFlags & F3_BSAARCHIVE_PREFIXFULLFILENAMES;
 			}
 
-			if ( !bsa.seek( header.FolderRecordOffset + header.FolderNameLength + header.FolderCount * (1 + sizeof( OBBSAFolderInfo )) + header.FileCount * sizeof( OBBSAFileInfo ) ) )
+			// Skyrim SE: LZ4 frames instead of zlib, and 24-byte folder records instead of 16
+			lz4Frames = (version == SSE_BSAHEADER_VERSION);
+			const qint64 folderRecordSize = (version == SSE_BSAHEADER_VERSION) ? sizeof( SSEBSAFolderInfo ) : sizeof( OBBSAFolderInfo );
+
+			if ( !bsa.seek( header.FolderRecordOffset + header.FolderNameLength + header.FolderCount * (1 + folderRecordSize) + header.FileCount * sizeof( OBBSAFileInfo ) ) )
 				throw QString( "file name seek" );
 
 			QByteArray fileNames( header.FileNameLength, char( 0 ) );
@@ -567,13 +583,23 @@ bool BSA::open()
 			if ( !bsa.seek( header.FolderRecordOffset ) )
 				throw QString( "folder info seek" );
 
-			QVector<OBBSAFolderInfo> folderInfos( header.FolderCount );
-			if ( bsa.read( (char *)folderInfos.data(), header.FolderCount * sizeof( OBBSAFolderInfo ) ) != header.FolderCount * sizeof( OBBSAFolderInfo ) )
-				throw QString( "folder info read" );
+			// Only the file count is needed from each folder record; the folder name and
+			// file records follow the folder records in the same order
+			QVector<quint32> folderFileCounts;
+			folderFileCounts.reserve( header.FolderCount );
+			for ( quint32 i = 0; i < header.FolderCount; i++ ) {
+				QByteArray record = bsa.read( folderRecordSize );
+				if ( record.size() != folderRecordSize )
+					throw QString( "folder info read" );
+
+				quint32 fileCount;
+				memcpy( &fileCount, record.constData() + offsetof( OBBSAFolderInfo, fileCount ), sizeof( fileCount ) );
+				folderFileCounts.append( fileCount );
+			}
 
 			quint32 totalFileCount = 0;
 
-			for ( const OBBSAFolderInfo folderInfo : folderInfos ) {
+			for ( const quint32 folderFileCount : folderFileCounts ) {
 				// useless?
 				/*
 				qDebug() << __LINE__ << "position" << bsa.pos() << "offset" << folderInfo.offset;
@@ -591,7 +617,7 @@ bool BSA::open()
 
 				BSAFolder * folder = insertFolder( folderName );
 
-				quint32 fcnt = folderInfo.fileCount;
+				quint32 fcnt = folderFileCount;
 				totalFileCount += fcnt;
 				QVector<OBBSAFileInfo> fileInfos( fcnt );
 				if ( bsa.read( (char *)fileInfos.data(), fcnt * sizeof( OBBSAFileInfo ) ) != fcnt * sizeof( OBBSAFileInfo ) )
@@ -620,6 +646,10 @@ bool BSA::open()
 			compressToggle = false;
 			namePrefix = false;
 
+			// The size/offset, name offset and name tables must fit before the hash table, and that within the file
+			if ( qint64( header.FileCount ) * 12 > header.HashOffset || 12 + qint64( header.HashOffset ) + qint64( header.FileCount ) * 8 > bsa.size() )
+				throw QString( "header" );
+
 			// header is 12 bytes, hash table is 8 bytes per entry
 			quint32 dataOffset = 12 + header.HashOffset + header.FileCount * 8;
 
@@ -644,6 +674,9 @@ bool BSA::open()
 			// file data follows that, which is fetched by fileContents
 
 			for ( quint32 c = 0; c < header.FileCount; c++ ) {
+				if ( nameOffset[c] >= quint32( fileNames.size() ) )
+					throw QString( "file name offset" );
+
 				QString fname = fileNames.data() + nameOffset[c];
 				QString dname;
 				int x = fname.lastIndexOf( "\\" );
@@ -706,66 +739,126 @@ qint64 BSA::fileSize( const QString & fn ) const
 	return 0;
 }
 
+//! Decompresses a complete LZ4 frame (Skyrim SE BSAs) of known decompressed size
+static bool lz4FrameUncompress( const QByteArray & packed, quint32 unpackedSize, QByteArray & out )
+{
+	LZ4F_dctx * context = nullptr;
+	if ( LZ4F_isError( LZ4F_createDecompressionContext( &context, LZ4F_VERSION ) ) )
+		return false;
+
+	out.resize( int( unpackedSize ) );
+
+	const char * src = packed.constData();
+	size_t srcLeft = size_t( packed.size() );
+	char * dst = out.data();
+	size_t dstLeft = unpackedSize;
+
+	// LZ4F_decompress returns 0 once the end of the frame has been decoded
+	size_t result = 1;
+	while ( result != 0 && srcLeft > 0 ) {
+		size_t srcUsed = srcLeft;
+		size_t dstUsed = dstLeft;
+		result = LZ4F_decompress( context, dst, &dstUsed, src, &srcUsed, nullptr );
+		if ( LZ4F_isError( result ) || (srcUsed == 0 && dstUsed == 0) )
+			break;
+
+		src += srcUsed;
+		srcLeft -= srcUsed;
+		dst += dstUsed;
+		dstLeft -= dstUsed;
+	}
+
+	LZ4F_freeDecompressionContext( context );
+
+	if ( result != 0 || dstLeft != 0 ) {
+		out.clear();
+		return false;
+	}
+
+	return true;
+}
+
 bool BSA::fileContents( const QString & fn, QByteArray & content )
 {
 	//qDebug() << "entering fileContents for" << fn;
-	if ( const BSAFile * file = getFile( fn ) ) {
-		QMutexLocker lock( &bsaMutex );
+	const BSAFile * file = getFile( fn );
+	if ( !file )
+		return false;
 
-		// Texture BA2: chunks are read individually and a DDS header is generated
-		if ( file->tex.chunks.count() )
-			return ba2TextureContents( file, content );
+	QMutexLocker lock( &bsaMutex );
 
-		if ( bsa.seek( file->offset ) ) {
-			qint64 filesz = file->size();
-			bool ok = true;
-			if ( namePrefix ) {
-				char len;
-				ok = bsa.read( &len, 1 );
-				filesz -= len;
-				if ( ok ) ok = bsa.seek( file->offset + 1 + len );
-			}
+	// Texture BA2: chunks are read individually and a DDS header is generated
+	if ( file->tex.chunks.count() )
+		return ba2TextureContents( file, content );
 
-			content.resize( filesz );
-			if ( ok && bsa.read( content.data(), filesz ) == filesz ) {
-				if ( file->sizeFlags > 0 && (file->compressed() ^ compressToggle) ) {
-					// BSA
-#ifndef QT_NO_DEBUG
-					QByteArray tmp( content );
-					char a = tmp[0];
-					char b = tmp[1];
-					tmp[0] = tmp[3];
-					tmp[3] = a;
-					tmp[1] = tmp[2];
-					tmp[2] = b;
+	if ( isBA2 ) {
+		// General BA2 (zlib, or LZ4 in Starfield v3 archives)
+		if ( !bsa.seek( file->offset ) )
+			return false;
 
-					QByteArray tmp2( content );
-					tmp2.remove( 0, 4 );
+		content = bsa.read( file->size() );
+		if ( quint32( content.size() ) != file->size() )
+			return false;
 
-					Q_ASSERT( qUncompress( tmp ) == gUncompress( tmp2, filesz - 4 ) );
-#endif
-					content.remove( 0, 4 );
-					QByteArray tmp3( content );
+		if ( file->packedLength > 0 ) {
+			QByteArray unpacked;
+			bool unpackedOk = ba2Uncompress( content, file->unpackedLength, unpacked );
+			content = unpacked;
 
-					content = gUncompress( tmp3, filesz - 4 );
-
-				} else if ( file->packedLength > 0 ) {
-					// General BA2 (zlib, or LZ4 in Starfield v3 archives)
-					QByteArray unpacked;
-					bool unpackedOk = ba2Uncompress( content, file->unpackedLength, unpacked );
-					content = unpacked;
-
-					if ( !unpackedOk ) {
-						qCritical() << "Decompression failed for" << fn;
-						return false;
-					}
-				}
-
-				return true;
+			if ( !unpackedOk ) {
+				qCritical() << "Decompression failed for" << fn;
+				return false;
 			}
 		}
+
+		return true;
 	}
-	return false;
+
+	// BSA: Morrowind, Oblivion, Fallout 3/NV, Skyrim LE and SE
+	qint64 offset = file->offset;
+	qint64 size = file->size();
+
+	// Fallout 3 onwards, with flag 0x100: the data starts with the file's path (1-byte length, then the path)
+	if ( namePrefix ) {
+		quint8 nameLength;
+		if ( !bsa.seek( offset ) || bsa.read( (char *)&nameLength, 1 ) != 1 )
+			return false;
+
+		offset += 1 + nameLength;
+		size -= 1 + nameLength;
+	}
+
+	if ( size < 0 || !bsa.seek( offset ) )
+		return false;
+
+	content = bsa.read( size );
+	if ( content.size() != size )
+		return false;
+
+	// Each file's flag flips the archive's default compression
+	if ( !(file->compressed() ^ compressToggle) )
+		return true;
+
+	// Compressed data: the 4-byte uncompressed size, then zlib (Oblivion to Skyrim LE) or an LZ4 frame (Skyrim SE)
+	if ( content.size() < 4 )
+		return false;
+
+	quint32 unpackedSize;
+	memcpy( &unpackedSize, content.constData(), sizeof( unpackedSize ) );
+	const QByteArray packed = content.mid( 4 );
+
+	bool ok;
+	if ( lz4Frames ) {
+		ok = lz4FrameUncompress( packed, unpackedSize, content );
+	} else {
+		content = gUncompress( packed, packed.size() );
+		ok = quint32( content.size() ) == unpackedSize;
+	}
+
+	if ( !ok )
+		qCritical() << "Decompression failed for" << fn;
+
+	return ok;
 }
 
 bool BSA::ba2Uncompress( const QByteArray & packed, quint32 unpackedSize, QByteArray & out ) const

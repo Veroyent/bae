@@ -82,12 +82,15 @@ zlib {
 }
 
 lz4 {
-	# Starfield v3 BA2s use LZ4 block compression
+	# Starfield v3 BA2s use LZ4 blocks; Skyrim SE BSAs use LZ4 frames.
+	# LZ4 is compiled through src/lz4_all.c: qmake drops .c files that other sources
+	# #include, so listing LZ4's own .c files here would leave symbols unresolved.
 	HEADERS += \
-		lib/lz4/lib/lz4.h
+		lib/lz4/lib/lz4.h \
+		lib/lz4/lib/lz4frame.h
 
 	SOURCES += \
-		lib/lz4/lib/lz4.c
+		src/lz4_all.c
 }
 
 ###############################
