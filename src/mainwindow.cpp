@@ -87,11 +87,65 @@ MainWindow::MainWindow( QWidget *parent )
 	} );
 
 	connect( progDlg, &ProgressDialog::cancel, this, &MainWindow::cancelExtract );
+
+	// Filter: re-filter shortly after typing stops, so large archives don't re-filter on every key
+	filterTimer = new QTimer( this );
+	filterTimer->setSingleShot( true );
+	filterTimer->setInterval( 250 );
+	connect( ui->txtFilter, &QLineEdit::textChanged, filterTimer, static_cast<void (QTimer::*)()>( &QTimer::start ) );
+	connect( filterTimer, &QTimer::timeout, this, &MainWindow::applyFilter );
+
+	connect( ui->chkFilenameOnly, &QCheckBox::toggled, [this]( bool nameOnly ) {
+		archiveProxyModel->setFilterByNameOnly( nameOnly );
+		expandForFilter();
+	} );
+
+	updateTitle();
 }
 
 MainWindow::~MainWindow()
 {
+	qDeleteAll( handlers );
 	delete ui;
+}
+
+void MainWindow::applyFilter()
+{
+	// Paths in the tree use forward slashes; accept backslashes too
+	QString text = ui->txtFilter->text().trimmed();
+	text.replace( "\\", "/" );
+
+	archiveProxyModel->setFilterRegExp( text.isEmpty() ? QRegExp() : QRegExp( text, Qt::CaseInsensitive, QRegExp::Wildcard ) );
+
+	expandForFilter();
+}
+
+void MainWindow::expandForFilter()
+{
+	// Show every match while filtering; otherwise just each archive's top-level folders
+	if ( ui->txtFilter->text().trimmed().isEmpty() ) {
+		archiveView->collapseAll();
+		archiveView->expandToDepth( 0 );
+	} else {
+		archiveView->expandAll();
+	}
+}
+
+void MainWindow::updateTitle()
+{
+	// The application name is appended by Qt, e.g. "Skyrim - Meshes0.bsa and 1 other file - B.A.E."
+	if ( openedArchives.isEmpty() ) {
+		setWindowTitle( QString() );
+		return;
+	}
+
+	QString first = QFileInfo( openedArchives.first() ).fileName();
+	int others = openedArchives.count() - 1;
+
+	if ( others == 0 )
+		setWindowTitle( first );
+	else
+		setWindowTitle( QString( "%1 and %2 other %3" ).arg( first ).arg( others ).arg( others == 1 ? "file" : "files" ) );
 }
 
 void MainWindow::openDlg()
@@ -233,33 +287,43 @@ void MainWindow::openFile( const QString & file )
 	archiveModel->init();
 	setWindowFilePath( file );
 
+	// Close the previously opened archives (this also releases their files)
+	bsaHash.clear();
+	openedArchives.clear();
+	qDeleteAll( handlers );
+	handlers.clear();
+
 	appendFile( file );
+	updateTitle();
 }
 
 void MainWindow::appendFile( const QString & file )
 {
+	// Already open
+	if ( bsaHash.contains( QFileInfo( file ).absoluteFilePath() ) )
+		return;
+
+	auto handler = ArchiveHandler::openArchive( file );
+	auto bsa = handler ? handler->getArchive<BSA *>() : nullptr;
+	if ( !bsa ) {
+		qWarning() << "Could not open" << file;
+		delete handler;
+		return;
+	}
+
 	archiveProxyModel->setSourceModel( emptyModel );
 	archiveView->setModel( emptyModel );
 	archiveView->setSortingEnabled( false );
 	disconnect( archiveModel, &BSAModel::itemChanged, this, &MainWindow::itemChanged );
 
-	auto handler = ArchiveHandler::openArchive( file );
-	if ( !handler ) {
-		qDebug() << "Handler error";
-		return;
-	}
+	handlers.append( handler );
+	bsaHash.insert( bsa->path(), bsa );
+	openedArchives.append( bsa->path() );
 
-	auto bsa = handler->getArchive<BSA *>();
-	if ( bsa ) {
+	// Populate model from BSA: one top-level row for this archive
+	bsa->fillModel( archiveModel );
 
-		bsaHash.insert( bsa->path(), bsa );
-
-		// Populate model from BSA
-		bsa->fillModel( archiveModel );
-		if ( archiveModel->rowCount() == 0 ) {
-			return;
-		}
-
+	if ( archiveModel->rowCount() > 0 ) {
 		// Set proxy and view only after filling source model
 		archiveProxyModel->setSourceModel( archiveModel );
 		archiveView->setModel( archiveProxyModel );
@@ -272,10 +336,12 @@ void MainWindow::appendFile( const QString & file )
 		archiveView->setColumnWidth( 0, 300 );
 		//archiveView->setColumnWidth( 2, 50 );
 
-		// Sort proxy after model/view is populated
+		// Sort proxy after model/view is populated, then apply any filter already typed
 		archiveProxyModel->sort( 0, Qt::AscendingOrder );
-		archiveProxyModel->resetFilter();
+		applyFilter();
 	}
+
+	updateTitle();
 }
 
 void MainWindow::itemChanged( QStandardItem * item )

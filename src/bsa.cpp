@@ -1080,7 +1080,13 @@ bool BSA::fillModel( const BSAModel * bsaModel, const QString & folder )
 {
 	//filesScanned = 0;
 	const BSAFolder * start = getFolder( folder );
-	bool result = scan( start, bsaModel->invisibleRootItem(), folder );
+
+	// One top-level row per archive, holding its folders and files
+	auto archiveItem = new QStandardItem( bsaInfo.fileName() );
+	archiveItem->setCheckable( true );
+	archiveItem->setToolTip( bsaInfo.absoluteFilePath() );
+
+	scan( start, archiveItem, folder );
 
 	// Files that sit directly in the starting folder (e.g. a BA2 with no folders at all)
 	if ( start && start->files.count() ) {
@@ -1093,13 +1099,19 @@ bool BSA::fillModel( const BSAModel * bsaModel, const QString & folder )
 			fileItem->setCheckable( true );
 			fileItem->setCheckState( Qt::Checked );
 
-			bsaModel->invisibleRootItem()->appendRow( { fileItem, pathItem, bsaItem } );
+			archiveItem->appendRow( { fileItem, pathItem, bsaItem } );
 		}
-
-		result = true;
 	}
 
-	return result;
+	if ( archiveItem->rowCount() == 0 ) {
+		delete archiveItem;
+		return false;
+	}
+
+	archiveItem->setCheckState( Qt::Checked );
+	bsaModel->invisibleRootItem()->appendRow( { archiveItem, new QStandardItem( "" ), new QStandardItem( bsaInfo.absoluteFilePath() ) } );
+
+	return true;
 }
 
 BSAModel::BSAModel( QObject * parent )
@@ -1204,9 +1216,12 @@ void BSAProxyModel::setFiletypes( QStringList types )
 
 void BSAProxyModel::setFilterByNameOnly( bool nameOnly )
 {
+	if ( filterByNameOnly == nameOnly )
+		return;
+
 	filterByNameOnly = nameOnly;
 
-	setFilterRegExp( filterRegExp() );
+	invalidateFilter();
 }
 
 void BSAProxyModel::resetFilter()
@@ -1221,11 +1236,15 @@ bool BSAProxyModel::filterAcceptsRow( int sourceRow, const QModelIndex & sourceP
 		QModelIndex sourceIndex0 = sourceModel()->index( sourceRow, 0, sourceParent );
 		QModelIndex sourceIndex1 = sourceModel()->index( sourceRow, 1, sourceParent );
 		if ( sourceIndex0.isValid() ) {
-			// If children match, parent matches
+			// Archive and folder rows are shown only when they contain a match, never for their own
+			// name; otherwise "Filename Only" would still list folders whose names match, empty
 			int c = sourceModel()->rowCount( sourceIndex0 );
-			for ( int i = 0; i < c; ++i ) {
-				if ( filterAcceptsRow( i, sourceIndex0 ) )
-					return true;
+			if ( c > 0 ) {
+				for ( int i = 0; i < c; ++i ) {
+					if ( filterAcceptsRow( i, sourceIndex0 ) )
+						return true;
+				}
+				return false;
 			}
 
 			QString key0 = sourceModel()->data( sourceIndex0, filterRole() ).toString();

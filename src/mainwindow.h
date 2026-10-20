@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QTimer>
 #include <QTreeView>
 
 #include <QStandardItemModel>
@@ -34,6 +35,9 @@ protected slots:
 	void extract();
 	void itemChanged( QStandardItem * item );
 
+	//! Applies the filter box text (wildcards allowed) to the tree
+	void applyFilter();
+
 protected:
 	//! Accepts .bsa and .ba2 files dragged onto the window
 	void dragEnterEvent( QDragEnterEvent * event ) override;
@@ -42,7 +46,18 @@ protected:
 
 private:
 	void recurseModel( QStandardItem * item, QList<QStandardItem *> & itemList );
-    
+	//! Expands every match while filtering, or just the archive rows otherwise
+	void expandForFilter();
+	//! "<first archive>", or "<first archive> and N other files"
+	void updateTitle();
+
+	//! Keeps each open archive alive; deleting a handler closes its archive
+	QList<class ArchiveHandler *> handlers;
+	//! Paths of the open archives, in the order they were opened
+	QStringList openedArchives;
+
+	QTimer * filterTimer;
+
     Ui::MainWindow * ui;
     
     QTreeView * archiveView;

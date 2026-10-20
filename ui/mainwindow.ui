@@ -76,6 +76,30 @@
      </widget>
     </item>
     <item>
+     <layout class="QHBoxLayout" name="filterLayout">
+      <item>
+       <widget class="QLineEdit" name="txtFilter">
+        <property name="placeholderText">
+         <string>Filter (* is a wildcard)</string>
+        </property>
+        <property name="clearButtonEnabled">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="chkFilenameOnly">
+        <property name="toolTip">
+         <string>Match file names only, ignoring the folders they are in</string>
+        </property>
+        <property name="text">
+         <string>Filename Only</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
      <widget class="QTreeView" name="treeView"/>
     </item>
     <item>
