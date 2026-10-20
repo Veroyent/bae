@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>bae.png</file>
+    </qresource>
+</RCC>

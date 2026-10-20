@@ -12,8 +12,13 @@
 #ifndef _DDS_H_
 #define _DDS_H_
 
+#ifdef _WIN32
 #include <windows.h>
 #include <dxgiformat.h>
+#else
+// Linux and other platforms: DWORD, MAKEFOURCC and DXGI_FORMAT without the Windows SDK
+#include "dxgi_compat.h"
+#endif
 
 #pragma pack(push,1)
 

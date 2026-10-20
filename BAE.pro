@@ -42,6 +42,34 @@ FORMS += ui/mainwindow.ui \
 # so no image format plugin is needed at runtime.
 RC_ICONS = res/bae.ico
 
+# Other platforms have no executable icon: the window icon is set at runtime
+!win32 {
+	RESOURCES += res/bae.qrc
+	HEADERS += lib/dxgi_compat.h
+}
+
+# Linux: "make install" adds BAE to the application menu, with its icon and a
+# file association for .bsa/.ba2. Default prefix is ~/.local (no root needed):
+#   qmake-qt5 && make -j && make install && update-mime-database ~/.local/share/mime
+unix:!macx {
+	isEmpty( PREFIX ): PREFIX = $$(HOME)/.local
+
+	target.path = $$PREFIX/bin
+
+	# The menu entry gets the full path to bae, so it works whatever the session's PATH is
+	QMAKE_SUBSTITUTES += res/linux/bae.desktop.in
+	desktop.path = $$PREFIX/share/applications
+	desktop.files = $$OUT_PWD/res/linux/bae.desktop
+
+	icon.path = $$PREFIX/share/icons/hicolor/256x256/apps
+	icon.files = res/bae.png
+
+	mime.path = $$PREFIX/share/mime/packages
+	mime.files = res/linux/bae-mime.xml
+
+	INSTALLS += target desktop icon mime
+}
+
 
 ###############################
 ## DEPENDENCY SCOPES
@@ -116,11 +144,13 @@ lz4 {
 	#  Optimization flags
 	QMAKE_CXXFLAGS_DEBUG -= -O0 -g
 	QMAKE_CXXFLAGS_DEBUG *= -Og -g3
-	QMAKE_CXXFLAGS_RELEASE *= -O3 -mfpmath=sse
+	QMAKE_CXXFLAGS_RELEASE *= -O3
 
 	# C++11 Support
 	QMAKE_CXXFLAGS_RELEASE *= -std=c++11
 
-	#  Extension flags
-	QMAKE_CXXFLAGS_RELEASE *= -msse2 -msse
+	#  Extension flags (x86 only; they don't exist on ARM)
+	contains( QT_ARCH, x86_64 )|contains( QT_ARCH, i386 ) {
+		QMAKE_CXXFLAGS_RELEASE *= -mfpmath=sse -msse2 -msse
+	}
 }

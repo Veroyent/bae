@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=B.A.E.
+GenericName=Bethesda Archive Extractor
+Comment=Browse and extract BSA and BA2 archives
+Exec="$${PREFIX}/bin/bae" %F
+TryExec=$${PREFIX}/bin/bae
+Icon=bae
+Terminal=false
+Categories=Utility;Archiving;
+MimeType=application/x-bethesda-archive;
+Keywords=bsa;ba2;skyrim;fallout;starfield;oblivion;morrowind;
