@@ -245,3 +245,6 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# AppImage build output (packaging/linux/build-appimage.sh)
+build-appimage/
