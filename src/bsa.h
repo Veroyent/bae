@@ -20,7 +20,18 @@
 #define F4_BSAHEADER_FILEID  0x58445442	//!< Magic for Fallout 4 BA2, the literal string "BTDX".
 #define OB_BSAHEADER_VERSION 0x67 //!< Version number of an Oblivion BSA
 #define F3_BSAHEADER_VERSION 0x68 //!< Version number of a Fallout 3 BSA
-#define F4_BSAHEADER_VERSION 0x01 //!< Version number of a Fallout 4 BA2
+#define F4_BSAHEADER_VERSION   0x01 //!< Version number of a Fallout 4 BA2
+#define SF_BSAHEADER_VERSION2  0x02 //!< Version number of a Starfield BA2 (extra 8 header bytes)
+#define SF_BSAHEADER_VERSION3  0x03 //!< Version number of a Starfield BA2 (extra 8 header bytes + compression method)
+#define F4NG_BSAHEADER_VERSION7 0x07 //!< Version number of a Fallout 4 Next-Gen BA2 (same layout as v1)
+#define F4NG_BSAHEADER_VERSION8 0x08 //!< Version number of a Fallout 4 Next-Gen BA2 (same layout as v1)
+
+/* BA2 compression methods (v3 header field) */
+#define BA2_COMPRESSION_ZLIB 0 //!< zlib (all versions)
+#define BA2_COMPRESSION_LZ4  3 //!< LZ4 block compression (Starfield v3)
+
+/* BA2 DX10 texture flags */
+#define BA2_DX10_FLAG_CUBEMAP 0x01 //!< Set in F4TexInfo::flags when the texture is a cubemap
 
 /* Archive flags */
 #define OB_BSAARCHIVE_PATHNAMES           0x0001 //!< Whether the BSA has names for paths
@@ -108,11 +119,17 @@ struct MWBSAFileSizeOffset
 };
 
 #pragma pack(push, 4)
+//! The header of a BA2, following the "BTDX" magic and version.
+/*!
+ * v1 (Fallout 4), v7 and v8 (Fallout 4 Next-Gen) end here, 0x18 bytes from the start of the file.
+ * v2 (Starfield) is followed by 8 more bytes (0x20 total).
+ * v3 (Starfield) is followed by those 8 bytes and a 4-byte compression method (0x24 total).
+ */
 struct F4BSAHeader
 {
     char type[4];		// 08 GNRL=General, DX10=Textures
     quint32 numFiles;   // 0C
-    quint64 nameTableOffset; // 10 - relative to start of file
+    quint64 nameTableOffset; // 10 - relative to start of file, 0 if the archive has no names
 };
 
 // 24
@@ -142,7 +159,8 @@ struct F4TexInfo
 	quint16	width;			// 12
 	quint8	numMips;		// 14
 	quint8	format;			// 15 - DXGI_FORMAT
-	quint16	unk16;			// 16 - 0800
+	quint8	flags;			// 16 - BA2_DX10_FLAG_CUBEMAP
+	quint8	tileMode;		// 17 - 08 on PC
 };
 
 // 18
@@ -299,7 +317,15 @@ protected:
 	
 	qint64 numFiles = 0;
 	int filesScanned = 0;
-	
+
+	//! BA2 compression method, BA2_COMPRESSION_ZLIB or BA2_COMPRESSION_LZ4
+	quint32 ba2Compression = BA2_COMPRESSION_ZLIB;
+
+	//! Decompresses a BA2 file or texture chunk using the archive's compression method
+	bool ba2Uncompress( const QByteArray & packed, quint32 unpackedSize, QByteArray & out ) const;
+	//! Reads a DX10 BA2 texture and prepends a DDS header
+	bool ba2TextureContents( const BSAFile * file, QByteArray & content );
+
 	//! Whether the %BSA is compressed
 	bool compressToggle = false;
 	//! Whether Fallout 3 names are prefixed with an extra string

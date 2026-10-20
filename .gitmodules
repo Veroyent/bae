@@ -1,3 +1,6 @@
 [submodule "lib/zlib"]
 	path = lib/zlib
 	url = git@github.com:madler/zlib.git
+[submodule "lib/lz4"]
+	path = lib/lz4
+	url = https://github.com/lz4/lz4.git

@@ -1,12 +1,262 @@
 #include "bsa.h"
 #include "dds.h"
 #include "zlib/zlib.h"
+#include "lz4/lib/lz4.h"
 
 #include <QByteArray>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+
+#include <algorithm>
+
+static_assert( sizeof( F4BSAHeader ) == 16, "F4BSAHeader must be 16 bytes" );
+static_assert( sizeof( F4GeneralInfo ) == 36, "F4GeneralInfo must be 36 bytes" );
+static_assert( sizeof( F4TexInfo ) == 24, "F4TexInfo must be 24 bytes" );
+static_assert( sizeof( F4TexChunk ) == 24, "F4TexChunk must be 24 bytes" );
+
+//! Whether the given BA2 version is one we know how to read
+static bool isBA2Version( quint32 version )
+{
+	switch ( version ) {
+	case F4_BSAHEADER_VERSION:    // Fallout 4, Fallout 76
+	case SF_BSAHEADER_VERSION2:   // Starfield
+	case SF_BSAHEADER_VERSION3:   // Starfield
+	case F4NG_BSAHEADER_VERSION7: // Fallout 4 Next-Gen
+	case F4NG_BSAHEADER_VERSION8: // Fallout 4 Next-Gen
+		return true;
+	default:
+		return false;
+	}
+}
+
+//! Splits an archive path into its folder and file name
+static void splitPath( QString path, QString & folderName, QString & fileName )
+{
+	path.replace( "\\", "/" );
+	int slash = path.lastIndexOf( "/" );
+	folderName = (slash >= 0) ? path.left( slash ) : QString();
+	fileName = path.mid( slash + 1 );
+}
+
+//! Bytes per 4x4 block of a block-compressed DXGI format, or 0 if the format is not block-compressed
+static quint32 dxgiBlockBytes( quint32 format )
+{
+	switch ( format ) {
+	case DXGI_FORMAT_BC1_TYPELESS:
+	case DXGI_FORMAT_BC1_UNORM:
+	case DXGI_FORMAT_BC1_UNORM_SRGB:
+	case DXGI_FORMAT_BC4_TYPELESS:
+	case DXGI_FORMAT_BC4_UNORM:
+	case DXGI_FORMAT_BC4_SNORM:
+		return 8;
+
+	case DXGI_FORMAT_BC2_TYPELESS:
+	case DXGI_FORMAT_BC2_UNORM:
+	case DXGI_FORMAT_BC2_UNORM_SRGB:
+	case DXGI_FORMAT_BC3_TYPELESS:
+	case DXGI_FORMAT_BC3_UNORM:
+	case DXGI_FORMAT_BC3_UNORM_SRGB:
+	case DXGI_FORMAT_BC5_TYPELESS:
+	case DXGI_FORMAT_BC5_UNORM:
+	case DXGI_FORMAT_BC5_SNORM:
+	case DXGI_FORMAT_BC6H_TYPELESS:
+	case DXGI_FORMAT_BC6H_UF16:
+	case DXGI_FORMAT_BC6H_SF16:
+	case DXGI_FORMAT_BC7_TYPELESS:
+	case DXGI_FORMAT_BC7_UNORM:
+	case DXGI_FORMAT_BC7_UNORM_SRGB:
+		return 16;
+
+	default:
+		return 0;
+	}
+}
+
+//! Bits per pixel of an uncompressed DXGI format, or 0 if unknown
+static quint32 dxgiBitsPerPixel( quint32 format )
+{
+	switch ( format ) {
+	case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+	case DXGI_FORMAT_R32G32B32A32_FLOAT:
+	case DXGI_FORMAT_R32G32B32A32_UINT:
+	case DXGI_FORMAT_R32G32B32A32_SINT:
+		return 128;
+
+	case DXGI_FORMAT_R32G32B32_TYPELESS:
+	case DXGI_FORMAT_R32G32B32_FLOAT:
+	case DXGI_FORMAT_R32G32B32_UINT:
+	case DXGI_FORMAT_R32G32B32_SINT:
+		return 96;
+
+	case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+	case DXGI_FORMAT_R16G16B16A16_FLOAT:
+	case DXGI_FORMAT_R16G16B16A16_UNORM:
+	case DXGI_FORMAT_R16G16B16A16_UINT:
+	case DXGI_FORMAT_R16G16B16A16_SNORM:
+	case DXGI_FORMAT_R16G16B16A16_SINT:
+	case DXGI_FORMAT_R32G32_TYPELESS:
+	case DXGI_FORMAT_R32G32_FLOAT:
+	case DXGI_FORMAT_R32G32_UINT:
+	case DXGI_FORMAT_R32G32_SINT:
+		return 64;
+
+	case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+	case DXGI_FORMAT_R10G10B10A2_UNORM:
+	case DXGI_FORMAT_R10G10B10A2_UINT:
+	case DXGI_FORMAT_R11G11B10_FLOAT:
+	case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+	case DXGI_FORMAT_R8G8B8A8_UNORM:
+	case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+	case DXGI_FORMAT_R8G8B8A8_UINT:
+	case DXGI_FORMAT_R8G8B8A8_SNORM:
+	case DXGI_FORMAT_R8G8B8A8_SINT:
+	case DXGI_FORMAT_R16G16_TYPELESS:
+	case DXGI_FORMAT_R16G16_FLOAT:
+	case DXGI_FORMAT_R16G16_UNORM:
+	case DXGI_FORMAT_R16G16_UINT:
+	case DXGI_FORMAT_R16G16_SNORM:
+	case DXGI_FORMAT_R16G16_SINT:
+	case DXGI_FORMAT_R32_TYPELESS:
+	case DXGI_FORMAT_R32_FLOAT:
+	case DXGI_FORMAT_R32_UINT:
+	case DXGI_FORMAT_R32_SINT:
+	case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+	case DXGI_FORMAT_B8G8R8A8_UNORM:
+	case DXGI_FORMAT_B8G8R8X8_UNORM:
+	case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+	case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+	case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+	case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+		return 32;
+
+	case DXGI_FORMAT_R8G8_TYPELESS:
+	case DXGI_FORMAT_R8G8_UNORM:
+	case DXGI_FORMAT_R8G8_UINT:
+	case DXGI_FORMAT_R8G8_SNORM:
+	case DXGI_FORMAT_R8G8_SINT:
+	case DXGI_FORMAT_R16_TYPELESS:
+	case DXGI_FORMAT_R16_FLOAT:
+	case DXGI_FORMAT_R16_UNORM:
+	case DXGI_FORMAT_R16_UINT:
+	case DXGI_FORMAT_R16_SNORM:
+	case DXGI_FORMAT_R16_SINT:
+	case DXGI_FORMAT_B5G6R5_UNORM:
+	case DXGI_FORMAT_B5G5R5A1_UNORM:
+	case DXGI_FORMAT_B4G4R4A4_UNORM:
+		return 16;
+
+	case DXGI_FORMAT_R8_TYPELESS:
+	case DXGI_FORMAT_R8_UNORM:
+	case DXGI_FORMAT_R8_UINT:
+	case DXGI_FORMAT_R8_SNORM:
+	case DXGI_FORMAT_R8_SINT:
+	case DXGI_FORMAT_A8_UNORM:
+		return 8;
+
+	default:
+		return 0;
+	}
+}
+
+//! Builds the DDS file header for a texture stored in a DX10 BA2
+/*!
+ * Formats Fallout 4 has always used keep their legacy (DX9-style) header so older tools can read them.
+ * Everything else, e.g. BC7, BC6H and the sRGB formats Starfield uses, gets the "DX10" extended header.
+ */
+static QByteArray ba2DDSHeader( const F4TexInfo & tex )
+{
+	DDS_HEADER ddsHeader = {};
+	DDS_HEADER_DXT10 dx10Header = {};
+	bool useDX10 = false;
+
+	const quint32 width = tex.width;
+	const quint32 height = tex.height;
+	const bool cubemap = tex.flags & BA2_DX10_FLAG_CUBEMAP;
+
+	ddsHeader.dwSize = sizeof( ddsHeader );
+	ddsHeader.dwHeaderFlags = DDS_HEADER_FLAGS_TEXTURE | DDS_HEADER_FLAGS_MIPMAP;
+	ddsHeader.dwHeight = height;
+	ddsHeader.dwWidth = width;
+	ddsHeader.dwMipMapCount = tex.numMips;
+	ddsHeader.ddspf.dwSize = sizeof( DDS_PIXELFORMAT );
+	ddsHeader.dwSurfaceFlags = DDS_SURFACE_FLAGS_TEXTURE | DDS_SURFACE_FLAGS_MIPMAP;
+
+	if ( cubemap ) {
+		ddsHeader.dwSurfaceFlags |= DDS_SURFACE_FLAGS_CUBEMAP;
+		ddsHeader.dwCubemapFlags = DDS_CUBEMAP_ALLFACES;
+	}
+
+	// Linear size (block-compressed) or row pitch (uncompressed) of the top mip
+	if ( quint32 blockBytes = dxgiBlockBytes( tex.format ) ) {
+		ddsHeader.dwHeaderFlags |= DDS_HEADER_FLAGS_LINEARSIZE;
+		ddsHeader.dwPitchOrLinearSize = std::max( 1u, (width + 3) / 4 ) * std::max( 1u, (height + 3) / 4 ) * blockBytes;
+	} else if ( quint32 bpp = dxgiBitsPerPixel( tex.format ) ) {
+		ddsHeader.dwHeaderFlags |= DDS_HEADER_FLAGS_PITCH;
+		ddsHeader.dwPitchOrLinearSize = (width * bpp + 7) / 8;
+	}
+
+	switch ( tex.format ) {
+	case DXGI_FORMAT_BC1_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '1' );
+		break;
+
+	case DXGI_FORMAT_BC2_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '3' );
+		break;
+
+	case DXGI_FORMAT_BC3_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '5' );
+		break;
+
+	case DXGI_FORMAT_BC4_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'A', 'T', 'I', '1' );
+		break;
+
+	case DXGI_FORMAT_BC5_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'A', 'T', 'I', '2' );
+		break;
+
+	case DXGI_FORMAT_B8G8R8A8_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_RGBA;
+		ddsHeader.ddspf.dwRGBBitCount = 32;
+		ddsHeader.ddspf.dwRBitMask = 0x00FF0000;
+		ddsHeader.ddspf.dwGBitMask = 0x0000FF00;
+		ddsHeader.ddspf.dwBBitMask = 0x000000FF;
+		ddsHeader.ddspf.dwABitMask = 0xFF000000;
+		break;
+
+	case DXGI_FORMAT_R8_UNORM:
+		ddsHeader.ddspf.dwFlags = DDS_RGB;
+		ddsHeader.ddspf.dwRGBBitCount = 8;
+		ddsHeader.ddspf.dwRBitMask = 0xFF;
+		break;
+
+	default:
+		// No legacy equivalent: describe the format with the DX10 extended header
+		useDX10 = true;
+		ddsHeader.ddspf.dwFlags = DDS_FOURCC;
+		ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', '1', '0' );
+		dx10Header.dxgiFormat = tex.format;
+		dx10Header.resourceDimension = DDS_DIMENSION_TEXTURE2D;
+		dx10Header.miscFlag = cubemap ? DDS_RESOURCE_MISC_TEXTURECUBE : 0;
+		dx10Header.arraySize = 1;
+		break;
+	}
+
+	QByteArray header( "DDS ", 4 );
+	header.append( reinterpret_cast<const char *>( &ddsHeader ), sizeof( ddsHeader ) );
+	if ( useDX10 )
+		header.append( reinterpret_cast<const char *>( &dx10Header ), sizeof( dx10Header ) );
+
+	return header;
+}
 
 
 quint32 BSA::BSAFile::size() const
@@ -123,7 +373,7 @@ bool BSA::canOpen( const QString & fn )
 		if ( magic == F4_BSAHEADER_FILEID ) {
 			if ( f.read( (char *)&version, sizeof( version ) ) != 4 )
 				return false;
-			return version == F4_BSAHEADER_VERSION;
+			return isBA2Version( version );
 		} else if ( magic == OB_BSAHEADER_FILEID ) {
 			if ( f.read( (char *)&version, sizeof( version ) ) != 4 )
 				return false;
@@ -151,78 +401,124 @@ bool BSA::open()
 		bsa.read( (char*)&magic, sizeof( magic ) );
 
 		if ( magic == F4_BSAHEADER_FILEID ) {
-			bsa.read( (char*)&version, sizeof( version ) );
+			if ( bsa.read( (char*)&version, sizeof( version ) ) != sizeof( version ) )
+				throw QString( "file version" );
 
-			if ( version != F4_BSAHEADER_VERSION )
+			if ( !isBA2Version( version ) )
 				throw QString( "file version" );
 
 			F4BSAHeader header;
 			if ( bsa.read( (char *)&header, sizeof( header ) ) != sizeof( header ) )
 				throw QString( "header size" );
 
+			// Starfield: v2 and v3 have 8 extra header bytes
+			if ( version == SF_BSAHEADER_VERSION2 || version == SF_BSAHEADER_VERSION3 ) {
+				quint64 unknown;
+				if ( bsa.read( (char *)&unknown, sizeof( unknown ) ) != sizeof( unknown ) )
+					throw QString( "header size" );
+			}
+
+			// Starfield: v3 adds the compression method used for every file in the archive
+			ba2Compression = BA2_COMPRESSION_ZLIB;
+			if ( version == SF_BSAHEADER_VERSION3 ) {
+				quint32 compression;
+				if ( bsa.read( (char *)&compression, sizeof( compression ) ) != sizeof( compression ) )
+					throw QString( "header size" );
+
+				if ( compression == BA2_COMPRESSION_LZ4 )
+					ba2Compression = BA2_COMPRESSION_LZ4;
+			}
+
+			// File records start straight after the header, whose size depends on the version
+			const qint64 recordsOffset = bsa.pos();
+
 			numFiles = header.numFiles;
 
+			// Name table: a 16-bit length then the path, for each file in record order
 			QVector<QString> filepaths;
-			if ( bsa.seek( header.nameTableOffset ) ) {
-				for ( quint32 i = 0; i < header.numFiles; i++ ) {
-					quint8 length;
-					bsa.read( (char*)&length, 2 );
+			if ( header.nameTableOffset ) {
+				if ( !bsa.seek( header.nameTableOffset ) )
+					throw QString( "name table seek" );
 
-					QByteArray strdata( length, char( 0 ) );
-					bsa.read( strdata.data(), length );
+				filepaths.reserve( header.numFiles );
+				for ( quint32 i = 0; i < header.numFiles; i++ ) {
+					quint16 length;
+					if ( bsa.read( (char*)&length, sizeof( length ) ) != sizeof( length ) )
+						throw QString( "name table read" );
+
+					QByteArray strdata = bsa.read( length );
+					if ( strdata.size() != length )
+						throw QString( "name table read" );
 
 					filepaths.append( QString( strdata ) );
 				}
 			}
 
+			// Archives without a name table get "<dir hash>/<name hash>.<ext>" so they can still be extracted
+			auto pathForRecord = [&filepaths]( quint32 i, quint32 nameHash, const char * ext, quint32 dirHash ) -> QString {
+				if ( i < quint32( filepaths.count() ) )
+					return filepaths[i];
+
+				QString path = QString( "%1/%2" )
+					.arg( dirHash, 8, 16, QChar( '0' ) )
+					.arg( nameHash, 8, 16, QChar( '0' ) );
+
+				QString extension = QString::fromLatin1( ext, int( qstrnlen( ext, 4 ) ) );
+				if ( !extension.isEmpty() )
+					path += "." + extension;
+
+				return path;
+			};
+
+			if ( !bsa.seek( recordsOffset ) )
+				throw QString( "file record seek" );
+
 			QString h = QString::fromLatin1( header.type, 4 );
 			if ( h == "GNRL" ) {
 				// General BA2 Format
-				if ( bsa.seek( sizeof( header ) + 8 ) ) {
-					for ( quint32 i = 0; i < header.numFiles; i++ ) {
-						F4GeneralInfo finfo;
-						bsa.read( (char*)&finfo, 36 );
+				for ( quint32 i = 0; i < header.numFiles; i++ ) {
+					F4GeneralInfo finfo;
+					if ( bsa.read( (char*)&finfo, sizeof( finfo ) ) != sizeof( finfo ) )
+						throw QString( "file record read" );
 
-						QString fullpath = filepaths[i];
-						fullpath.replace( "\\", "/" );
+					QString folderName, fileName;
+					splitPath( pathForRecord( i, finfo.nameHash, finfo.ext, finfo.dirHash ), folderName, fileName );
 
-						QString filename = fullpath.right( fullpath.length() - fullpath.lastIndexOf( "/" ) - 1 );
-						QString folderName = fullpath.left( fullpath.lastIndexOf( "/" ) );
+					BSAFolder * folder = insertFolder( folderName );
 
-						BSAFolder * folder = insertFolder( folderName );
-
-						insertFile( folder, filename, finfo.packedSize, finfo.unpackedSize, finfo.offset );
-					}
+					insertFile( folder, fileName, finfo.packedSize, finfo.unpackedSize, finfo.offset );
 				}
 			} else if ( h == "DX10" ) {
 				// Texture BA2 Format
-				if ( bsa.seek( sizeof( header ) + 8 ) ) {
-					for ( quint32 i = 0; i < header.numFiles; i++ ) {
-						F4Tex tex;
-						bsa.read( (char*)&tex.header, 24 );
+				for ( quint32 i = 0; i < header.numFiles; i++ ) {
+					F4Tex tex;
+					if ( bsa.read( (char*)&tex.header, sizeof( tex.header ) ) != sizeof( tex.header ) )
+						throw QString( "texture record read" );
 
-						QVector<F4TexChunk> texChunks;
-						for ( quint32 j = 0; j < tex.header.numChunks; j++ ) {
-							F4TexChunk texChunk;
-							bsa.read( (char*)&texChunk, 24 );
-							texChunks.append( texChunk );
-						}
+					tex.chunks.reserve( tex.header.numChunks );
+					for ( quint32 j = 0; j < tex.header.numChunks; j++ ) {
+						F4TexChunk texChunk;
+						if ( bsa.read( (char*)&texChunk, sizeof( texChunk ) ) != sizeof( texChunk ) )
+							throw QString( "texture chunk read" );
 
-						tex.chunks = texChunks;
-
-						QString fullpath = filepaths[i];
-						fullpath.replace( "\\", "/" );
-
-						QString filename = fullpath.right( fullpath.length() - fullpath.lastIndexOf( "/" ) - 1 );
-						QString folderName = fullpath.left( fullpath.lastIndexOf( "/" ) );
-
-						BSAFolder * folder = insertFolder( folderName );
-
-						F4TexChunk chunk = tex.chunks[0];
-
-						insertFile( folder, filename, chunk.packedSize, chunk.unpackedSize, chunk.offset, tex );
+						tex.chunks.append( texChunk );
 					}
+
+					if ( tex.chunks.isEmpty() )
+						throw QString( "texture chunk count" );
+
+					QString folderName, fileName;
+					splitPath( pathForRecord( i, tex.header.nameHash, tex.header.ext, tex.header.dirHash ), folderName, fileName );
+
+					BSAFolder * folder = insertFolder( folderName );
+
+					const F4TexChunk & chunk = tex.chunks.first();
+
+					insertFile( folder, fileName, chunk.packedSize, chunk.unpackedSize, chunk.offset, tex );
 				}
+			} else {
+				// e.g. GNMF (PlayStation textures)
+				throw QString( "unsupported BA2 type " ) + h;
 			}
 		}
 		// From NifSkope
@@ -407,6 +703,11 @@ bool BSA::fileContents( const QString & fn, QByteArray & content )
 	//qDebug() << "entering fileContents for" << fn;
 	if ( const BSAFile * file = getFile( fn ) ) {
 		QMutexLocker lock( &bsaMutex );
+
+		// Texture BA2: chunks are read individually and a DDS header is generated
+		if ( file->tex.chunks.count() )
+			return ba2TextureContents( file, content );
+
 		if ( bsa.seek( file->offset ) ) {
 			qint64 filesz = file->size();
 			bool ok = true;
@@ -440,132 +741,16 @@ bool BSA::fileContents( const QString & fn, QByteArray & content )
 
 					content = gUncompress( tmp3, filesz - 4 );
 
-				} else if ( file->packedLength > 0 && !file->tex.chunks.count() ) {
-					// General BA2
-					QByteArray tmp( content );
-					content.resize( file->unpackedLength );
-					
-#ifndef QT_NO_DEBUG
-					QByteArray tmp2( content );
-					int f = file->packedLength;
-					char s[4] = { ((f >> 24) & 0xFF), ((f >> 16) & 0xFF), ((f >> 8) & 0xFF), ((f >> 0) & 0xFF) };
+				} else if ( file->packedLength > 0 ) {
+					// General BA2 (zlib, or LZ4 in Starfield v3 archives)
+					QByteArray unpacked;
+					bool unpackedOk = ba2Uncompress( content, file->unpackedLength, unpacked );
+					content = unpacked;
 
-					tmp2.prepend( s, 4 );
-
-					//Q_ASSERT( qUncompress( tmp2 ) == gUncompress( tmp, file->packedLength ) );
-#endif
-
-					content = gUncompress( tmp, file->packedLength );
-				} else if ( file->tex.chunks.count() ) {
-					// Fill DDS Header
-					DDS_HEADER ddsHeader = { 0 };
-
-					ddsHeader.dwSize = sizeof( ddsHeader );
-					ddsHeader.dwHeaderFlags = DDS_HEADER_FLAGS_TEXTURE | DDS_HEADER_FLAGS_LINEARSIZE | DDS_HEADER_FLAGS_MIPMAP;
-					ddsHeader.dwHeight = file->tex.header.height;
-					ddsHeader.dwWidth = file->tex.header.width;
-					ddsHeader.dwMipMapCount = file->tex.header.numMips;
-					ddsHeader.ddspf.dwSize = sizeof( DDS_PIXELFORMAT );
-					ddsHeader.dwSurfaceFlags = DDS_SURFACE_FLAGS_TEXTURE | DDS_SURFACE_FLAGS_MIPMAP;
-					
-					if ( file->tex.header.unk16 == 2049 )
-						ddsHeader.dwCubemapFlags = DDS_CUBEMAP_ALLFACES;
-
-					bool ok = true;
-
-					switch ( file->tex.header.format ) {
-					case DXGI_FORMAT_BC1_UNORM:
-						ddsHeader.ddspf.dwFlags = DDS_FOURCC;
-						ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '1' );
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height / 2;	// 4bpp
-						break;
-
-					case DXGI_FORMAT_BC2_UNORM:
-						ddsHeader.ddspf.dwFlags = DDS_FOURCC;
-						ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '3' );
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height;	// 8bpp
-						break;
-
-					case DXGI_FORMAT_BC3_UNORM:
-						ddsHeader.ddspf.dwFlags = DDS_FOURCC;
-						ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'D', 'X', 'T', '5' );
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height;	// 8bpp
-						break;
-
-					case DXGI_FORMAT_BC5_UNORM:
-						// Incorrect
-						ddsHeader.ddspf.dwFlags = DDS_FOURCC;
-						ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'A', 'T', 'I', '2' );
-						//ddsHeader.ddspf.dwFourCC =		MAKEFOURCC('D', 'X', 'T', '5');
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height;	// 8bpp
-						break;
-
-					case DXGI_FORMAT_BC7_UNORM:
-						// Incorrect
-						ddsHeader.ddspf.dwFlags = DDS_FOURCC;
-						ddsHeader.ddspf.dwFourCC = MAKEFOURCC( 'B', 'C', '7', '\0' );
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height;	// 8bpp
-						break;
-
-					case DXGI_FORMAT_B8G8R8A8_UNORM:
-						ddsHeader.ddspf.dwFlags = DDS_RGBA;
-						ddsHeader.ddspf.dwRGBBitCount = 32;
-						ddsHeader.ddspf.dwRBitMask = 0x00FF0000;
-						ddsHeader.ddspf.dwGBitMask = 0x0000FF00;
-						ddsHeader.ddspf.dwBBitMask = 0x000000FF;
-						ddsHeader.ddspf.dwABitMask = 0xFF000000;
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height * 4;	// 32bpp
-						break;
-
-					case DXGI_FORMAT_R8_UNORM:
-						ddsHeader.ddspf.dwFlags = DDS_RGB;
-						ddsHeader.ddspf.dwRGBBitCount = 8;
-						ddsHeader.ddspf.dwRBitMask = 0xFF;
-						ddsHeader.dwPitchOrLinearSize = file->tex.header.width * file->tex.header.height;	// 8bpp
-						break;
-
-					default:
-						ok = false;
-						break;
+					if ( !unpackedOk ) {
+						qCritical() << "Decompression failed for" << fn;
+						return false;
 					}
-
-					char buf[sizeof( ddsHeader )];
-					memcpy( buf, &ddsHeader, sizeof( ddsHeader ) );
-
-					int texSize = 0; // = file->unpackedLength;
-					int hdrSize = sizeof( ddsHeader ) + 4;
-
-					content.clear();
-					content.append( QByteArray::fromStdString( "DDS " ) );
-					content.append( QByteArray::fromRawData( buf, sizeof( ddsHeader ) ) );
-					Q_ASSERT( content.size() == hdrSize );
-
-					// Start at 1st chunk now
-					for ( int i = 0; i < file->tex.chunks.count(); i++ ) {
-						F4TexChunk chunk = file->tex.chunks[i];
-						if ( bsa.seek( chunk.offset ) ) {
-							QByteArray chunkData;
-
-							if ( chunk.packedSize > 0 ) {
-								chunkData.resize( chunk.packedSize );
-								if ( bsa.read( chunkData.data(), chunk.packedSize ) == chunk.packedSize ) {
-									chunkData = gUncompress( chunkData, chunk.packedSize );
-
-									if ( chunkData.size() != chunk.unpackedSize )
-										qCritical() << "Size does not match at " << chunk.offset;
-								}
-							} else if ( !(bsa.read( chunkData.data(), chunk.unpackedSize ) == chunk.unpackedSize) ) {
-									qCritical() << "Size does not match at " << chunk.offset;
-							}
-							texSize += chunk.unpackedSize;
-
-							content.append( chunkData );
-							//Q_ASSERT( content.size() - hdrSize == texSize );
-						} else {
-							qCritical() << "Seek error";
-						}
-					}
-
 				}
 
 				return true;
@@ -573,6 +758,55 @@ bool BSA::fileContents( const QString & fn, QByteArray & content )
 		}
 	}
 	return false;
+}
+
+bool BSA::ba2Uncompress( const QByteArray & packed, quint32 unpackedSize, QByteArray & out ) const
+{
+	if ( ba2Compression == BA2_COMPRESSION_LZ4 ) {
+		// Starfield v3: raw LZ4 blocks with no frame header
+		out.resize( int( unpackedSize ) );
+		int written = LZ4_decompress_safe( packed.constData(), out.data(), packed.size(), int( unpackedSize ) );
+		if ( written < 0 || quint32( written ) != unpackedSize ) {
+			out.clear();
+			return false;
+		}
+		return true;
+	}
+
+	out = gUncompress( packed, packed.size() );
+	return quint32( out.size() ) == unpackedSize;
+}
+
+bool BSA::ba2TextureContents( const BSAFile * file, QByteArray & content )
+{
+	content = ba2DDSHeader( file->tex.header );
+
+	for ( const F4TexChunk & chunk : file->tex.chunks ) {
+		if ( !bsa.seek( chunk.offset ) ) {
+			qCritical() << "Seek error at" << chunk.offset;
+			return false;
+		}
+
+		QByteArray chunkData;
+		if ( chunk.packedSize > 0 ) {
+			QByteArray packed = bsa.read( chunk.packedSize );
+			if ( quint32( packed.size() ) != chunk.packedSize || !ba2Uncompress( packed, chunk.unpackedSize, chunkData ) ) {
+				qCritical() << "Chunk decompression failed at" << chunk.offset;
+				return false;
+			}
+		} else {
+			// Uncompressed chunk
+			chunkData = bsa.read( chunk.unpackedSize );
+			if ( quint32( chunkData.size() ) != chunk.unpackedSize ) {
+				qCritical() << "Size does not match at" << chunk.offset;
+				return false;
+			}
+		}
+
+		content.append( chunkData );
+	}
+
+	return true;
 }
 
 QString BSA::getAbsoluteFilePath( const QString & fn ) const
@@ -744,7 +978,27 @@ bool BSA::scan( const BSA::BSAFolder * folder, QStandardItem * item, QString pat
 bool BSA::fillModel( const BSAModel * bsaModel, const QString & folder )
 {
 	//filesScanned = 0;
-	return scan( getFolder( folder ), bsaModel->invisibleRootItem(), folder );
+	const BSAFolder * start = getFolder( folder );
+	bool result = scan( start, bsaModel->invisibleRootItem(), folder );
+
+	// Files that sit directly in the starting folder (e.g. a BA2 with no folders at all)
+	if ( start && start->files.count() ) {
+		QHash<QString, BSA::BSAFile *>::const_iterator f;
+		for ( f = start->files.begin(); f != start->files.end(); f++ ) {
+			auto fileItem = new QStandardItem( f.key() );
+			auto pathItem = new QStandardItem( folder + "/" + f.key() );
+			auto bsaItem = new QStandardItem( bsaInfo.absoluteFilePath() );
+
+			fileItem->setCheckable( true );
+			fileItem->setCheckState( Qt::Checked );
+
+			bsaModel->invisibleRootItem()->appendRow( { fileItem, pathItem, bsaItem } );
+		}
+
+		result = true;
+	}
+
+	return result;
 }
 
 BSAModel::BSAModel( QObject * parent )

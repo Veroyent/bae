@@ -7,7 +7,7 @@ TARGET = bae
 
 QT += core gui widgets
 
-CONFIG += c++11 zlib
+CONFIG += c++11 zlib lz4
 
 INCLUDEPATH += src lib
 
@@ -75,6 +75,15 @@ zlib {
 		lib/zlib/trees.c \
 		lib/zlib/uncompr.c \
 		lib/zlib/zutil.c
+}
+
+lz4 {
+	# Starfield v3 BA2s use LZ4 block compression
+	HEADERS += \
+		lib/lz4/lib/lz4.h
+
+	SOURCES += \
+		lib/lz4/lib/lz4.c
 }
 
 ###############################

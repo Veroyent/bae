@@ -110,6 +110,19 @@ typedef struct
     DWORD dwReserved2[3];
 } DDS_HEADER;
 
+// Follows DDS_HEADER when ddspf.dwFourCC is "DX10" (see DDSPF_DX10)
+typedef struct
+{
+    DWORD dxgiFormat;        // DXGI_FORMAT
+    DWORD resourceDimension; // D3D10_RESOURCE_DIMENSION
+    DWORD miscFlag;          // DDS_RESOURCE_MISC_*
+    DWORD arraySize;         // Number of textures, or number of cubes for a cubemap
+    DWORD miscFlags2;        // DDS_ALPHA_MODE_*
+} DDS_HEADER_DXT10;
+
+#define DDS_DIMENSION_TEXTURE2D       3   // D3D10_RESOURCE_DIMENSION_TEXTURE2D
+#define DDS_RESOURCE_MISC_TEXTURECUBE 0x4 // D3D10_RESOURCE_MISC_TEXTURECUBE
+
 #pragma pack(pop)
 
 #endif // _DDS_H
