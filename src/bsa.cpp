@@ -9,8 +9,6 @@
 #include <QFile>
 #include <QFileInfo>
 
-#include <algorithm>
-
 static_assert( sizeof( F4BSAHeader ) == 16, "F4BSAHeader must be 16 bytes" );
 static_assert( sizeof( F4GeneralInfo ) == 36, "F4GeneralInfo must be 36 bytes" );
 static_assert( sizeof( F4TexInfo ) == 24, "F4TexInfo must be 24 bytes" );
@@ -190,8 +188,14 @@ static QByteArray ba2DDSHeader( const F4TexInfo & tex )
 
 	// Linear size (block-compressed) or row pitch (uncompressed) of the top mip
 	if ( quint32 blockBytes = dxgiBlockBytes( tex.format ) ) {
+		// No std::max: <windows.h> defines a max() macro under MSVC
+		quint32 blocksWide = (width + 3) / 4;
+		quint32 blocksHigh = (height + 3) / 4;
+		if ( blocksWide == 0 ) blocksWide = 1;
+		if ( blocksHigh == 0 ) blocksHigh = 1;
+
 		ddsHeader.dwHeaderFlags |= DDS_HEADER_FLAGS_LINEARSIZE;
-		ddsHeader.dwPitchOrLinearSize = std::max( 1u, (width + 3) / 4 ) * std::max( 1u, (height + 3) / 4 ) * blockBytes;
+		ddsHeader.dwPitchOrLinearSize = blocksWide * blocksHigh * blockBytes;
 	} else if ( quint32 bpp = dxgiBitsPerPixel( tex.format ) ) {
 		ddsHeader.dwHeaderFlags |= DDS_HEADER_FLAGS_PITCH;
 		ddsHeader.dwPitchOrLinearSize = (width * bpp + 7) / 8;
