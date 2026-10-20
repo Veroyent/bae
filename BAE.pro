@@ -38,6 +38,10 @@ HEADERS += \
 FORMS += ui/mainwindow.ui \
 	ui/progressdialog.ui
 
+# Windows executable icon. Qt also uses it for the title bar and taskbar,
+# so no image format plugin is needed at runtime.
+RC_ICONS = res/bae.ico
+
 
 ###############################
 ## DEPENDENCY SCOPES
