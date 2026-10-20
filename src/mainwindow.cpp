@@ -222,6 +222,10 @@ void MainWindow::extract()
 		"", QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks
 		);
 
+	// Cancelled: without this, files were written to the root of the current drive
+	if ( dir.isEmpty() )
+		return;
+
 	progDlg->show();
 	progDlg->setTotalFiles( itemList.count() );
 	progDlg->setWindowTitle( "Extracting..." );
