@@ -33,7 +33,13 @@ protected slots:
     void openDlg();
 	void extract();
 	void itemChanged( QStandardItem * item );
-    
+
+protected:
+	//! Accepts .bsa and .ba2 files dragged onto the window
+	void dragEnterEvent( QDragEnterEvent * event ) override;
+	//! Opens the dropped archives, replacing the current ones like File > Open
+	void dropEvent( QDropEvent * event ) override;
+
 private:
 	void recurseModel( QStandardItem * item, QList<QStandardItem *> & itemList );
     

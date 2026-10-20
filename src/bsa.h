@@ -11,7 +11,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QMimeData>
 #include <QMutex>
+#include <QScopedPointer>
+#include <QTemporaryDir>
 
 
 /* Default header data */
@@ -341,7 +344,23 @@ public:
 
 	void init();
 
+	//! Sets the open archives, keyed by BSA::path(), used to extract files when they are dragged out
+	void setArchives( const QHash<QString, BSA *> * archives ) { openArchives = archives; }
+
 	Qt::ItemFlags flags( const QModelIndex & index ) const override;
+
+	//! Extracts the dragged files to a temporary folder and returns their paths as URLs
+	QMimeData * mimeData( const QModelIndexList & indexes ) const override;
+	QStringList mimeTypes() const override;
+	//! Copy only: a "move" would make the view remove the dragged rows
+	Qt::DropActions supportedDragActions() const override;
+
+private:
+	const QHash<QString, BSA *> * openArchives = nullptr;
+
+	//! Holds files extracted for drag and drop; deleted when BAE closes
+	mutable QScopedPointer<QTemporaryDir> dragDir;
+	mutable int dragCount = 0;
 };
 
 

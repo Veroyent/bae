@@ -7,8 +7,32 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QMimeData>
+#include <QUrl>
+
+//! The local .bsa / .ba2 files in a drag, in the order they were dragged
+static QStringList archivesInDrag( const QMimeData * mime )
+{
+	QStringList files;
+	if ( !mime || !mime->hasUrls() )
+		return files;
+
+	for ( const QUrl & url : mime->urls() ) {
+		if ( !url.isLocalFile() )
+			continue;
+
+		QFileInfo info( url.toLocalFile() );
+		QString suffix = info.suffix().toLower();
+		if ( info.isFile() && (suffix == "bsa" || suffix == "ba2") )
+			files.append( info.absoluteFilePath() );
+	}
+
+	return files;
+}
 
 MainWindow::MainWindow( QWidget *parent )
 	: QMainWindow( parent ), ui( new Ui::MainWindow )
@@ -17,9 +41,19 @@ MainWindow::MainWindow( QWidget *parent )
 
 	ui->mainToolBar->hide();
 
+	// Archives can be dropped anywhere on the window
+	setAcceptDrops( true );
+
 	archiveView = ui->treeView;
 
+	// Files can be dragged out of the tree; Ctrl/Shift-click to drag several.
+	// The checkboxes are only for the Extract button.
+	archiveView->setSelectionMode( QAbstractItemView::ExtendedSelection );
+	archiveView->setDragDropMode( QAbstractItemView::DragOnly );
+	archiveView->setDefaultDropAction( Qt::CopyAction );
+
 	archiveModel = new BSAModel( this );
+	archiveModel->setArchives( &bsaHash );
 	archiveProxyModel = new BSAProxyModel( this );
 
 	// Empty Model for swapping out before model fill
@@ -72,6 +106,31 @@ void MainWindow::openDlg()
 		}
 	}
 
+}
+
+void MainWindow::dragEnterEvent( QDragEnterEvent * event )
+{
+	// Always copy: accepting a "move" from Explorer could make it delete the original archive
+	if ( (event->possibleActions() & Qt::CopyAction) && !archivesInDrag( event->mimeData() ).isEmpty() ) {
+		event->setDropAction( Qt::CopyAction );
+		event->accept();
+	}
+}
+
+void MainWindow::dropEvent( QDropEvent * event )
+{
+	QStringList files = archivesInDrag( event->mimeData() );
+	if ( files.isEmpty() || !(event->possibleActions() & Qt::CopyAction) )
+		return;
+
+	event->setDropAction( Qt::CopyAction );
+	event->accept();
+
+	openFile( files.takeFirst() );
+
+	while ( files.count() > 0 ) {
+		appendFile( files.takeFirst() );
+	}
 }
 
 void MainWindow::recurseModel( QStandardItem * item, QList<QStandardItem *> & itemList )

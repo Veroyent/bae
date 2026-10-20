@@ -4,10 +4,14 @@
 #include "lz4/lib/lz4.h"
 
 #include <QByteArray>
+#include <QCursor>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QSet>
+#include <QUrl>
 
 static_assert( sizeof( F4BSAHeader ) == 16, "F4BSAHeader must be 16 bytes" );
 static_assert( sizeof( F4GeneralInfo ) == 36, "F4GeneralInfo must be 36 bytes" );
@@ -1020,6 +1024,77 @@ void BSAModel::init()
 Qt::ItemFlags BSAModel::flags( const QModelIndex & index ) const
 {
 	return QStandardItemModel::flags( index ) ^ Qt::ItemIsEditable;
+}
+
+QMimeData * BSAModel::mimeData( const QModelIndexList & indexes ) const
+{
+	if ( !openArchives )
+		return nullptr;
+
+	if ( !dragDir )
+		dragDir.reset( new QTemporaryDir( QDir::tempPath() + "/bae-XXXXXX" ) );
+
+	if ( !dragDir->isValid() ) {
+		qWarning() << "Could not create a temporary folder for dragged files";
+		return nullptr;
+	}
+
+	// A fresh subfolder per drag, so a file still open from an earlier drag is never overwritten
+	const QString dir = dragDir->path() + "/" + QString::number( ++dragCount );
+
+	QGuiApplication::setOverrideCursor( Qt::WaitCursor );
+
+	QList<QUrl> urls;
+	QSet<QString> done;
+	for ( const QModelIndex & index : indexes ) {
+		// Files only: folder rows have children, and dragging folders isn't supported
+		if ( index.column() != 0 || hasChildren( index ) )
+			continue;
+
+		QString file = index.sibling( index.row(), 1 ).data().toString();
+		const QString archivePath = index.sibling( index.row(), 2 ).data().toString();
+		if ( file.startsWith( "/" ) )
+			file.remove( 0, 1 );
+
+		if ( done.contains( archivePath + "|" + file ) )
+			continue;
+		done.insert( archivePath + "|" + file );
+
+		BSA * bsa = openArchives->value( archivePath );
+		QByteArray data;
+		if ( !bsa || !bsa->fileContents( file, data ) ) {
+			qWarning() << "Could not extract" << file << "for dragging";
+			continue;
+		}
+
+		const QString target = dir + "/" + file;
+		QDir().mkpath( QFileInfo( target ).path() );
+
+		QFile out( target );
+		if ( out.open( QIODevice::WriteOnly ) && out.write( data ) == data.size() )
+			urls.append( QUrl::fromLocalFile( target ) );
+		else
+			qWarning() << "Could not write" << target;
+	}
+
+	QGuiApplication::restoreOverrideCursor();
+
+	if ( urls.isEmpty() )
+		return nullptr;
+
+	auto mime = new QMimeData;
+	mime->setUrls( urls );
+	return mime;
+}
+
+QStringList BSAModel::mimeTypes() const
+{
+	return { "text/uri-list" };
+}
+
+Qt::DropActions BSAModel::supportedDragActions() const
+{
+	return Qt::CopyAction;
 }
 
 
