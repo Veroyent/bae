@@ -411,6 +411,9 @@ public:
 	//! Copy only: a "move" would make the view remove the dragged rows
 	Qt::DropActions supportedDragActions() const override;
 
+	//! Where dragged files are extracted: the temp folder, or in a Flatpak a folder visible outside the sandbox
+	static QString dragFolderBase();
+
 private:
 	const QHash<QString, BSA *> * openArchives = nullptr;
 

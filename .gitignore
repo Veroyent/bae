@@ -248,3 +248,6 @@ $RECYCLE.BIN/
 
 # AppImage build output (packaging/linux/build-appimage.sh)
 build-appimage/
+
+# Flatpak build output (packaging/flatpak/build-flatpak.sh)
+build-flatpak/

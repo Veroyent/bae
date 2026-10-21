@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shown by software centres such as Discover. build-flatpak.sh fills in the app ID. -->
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>B.A.E.</name>
+  <summary>Browse and extract Bethesda game archives</summary>
+  <description>
+    <p>
+      Bethesda Archive Extractor opens and extracts the BSA and BA2 archives used by
+      Morrowind, Oblivion, Fallout 3, Fallout: New Vegas, Skyrim, Skyrim Special Edition,
+      Fallout 4, Fallout 76 and Starfield.
+    </p>
+    <ul>
+      <li>Extract everything, or tick just the files you need</li>
+      <li>Filter by name with wildcards, or tick files from a list of patterns</li>
+      <li>Drag archives in to open them, and drag files out to extract them</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <provides>
+    <binary>bae</binary>
+    <mediatype>application/x-bethesda-archive</mediatype>
+  </provides>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.12" date="2026-10-21"/>
+  </releases>
+</component>

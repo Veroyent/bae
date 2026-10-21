@@ -15,7 +15,8 @@ int main(int argc, char *argv[])
 	// Windows takes the icon from the executable (RC_ICONS). Elsewhere it is set here, and the
 	// desktop entry is named so Wayland compositors (e.g. KDE Plasma) can show its icon too
 	a.setWindowIcon( QIcon( ":/bae.png" ) );
-	a.setDesktopFileName( "bae" );
+	// In a Flatpak the desktop file is named after the app ID
+	a.setDesktopFileName( qEnvironmentVariable( "FLATPAK_ID", "bae" ) );
 #endif
 
 	QStack<QString> files;

@@ -1,0 +1,45 @@
+# Flatpak manifest template for B.A.E.
+# Don't build this file directly: packaging/flatpak/build-flatpak.sh fills in @APP_ID@ and
+# @RUNTIME_VERSION@ and writes the result to build-flatpak/.
+
+id: @APP_ID@
+runtime: org.kde.Platform
+runtime-version: '@RUNTIME_VERSION@'
+sdk: org.kde.Sdk
+command: bae
+
+# Name the menu entry and icon after the app ID, as Flatpak requires
+rename-desktop-file: bae.desktop
+rename-icon: bae
+
+finish-args:
+  # The window: Wayland, or X11 where Wayland isn't available
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Archives and extraction folders can be anywhere: game folders, SD cards, other drives
+  - --filesystem=host
+
+modules:
+  - name: bae
+    buildsystem: simple
+    build-commands:
+      # The Qt 6 SDK's qmake may be called qmake6 or qmake
+      - $(command -v qmake6 || command -v qmake) PREFIX=/app CONFIG+=release BAE.pro
+      - make -j${FLATPAK_BUILDER_N_JOBS}
+      - make install
+      # Inside the sandbox the menu entry runs "bae"; Flatpak adds the rest
+      - sed -i -e 's|^Exec=.*|Exec=bae %F|' -e '/^TryExec=/d' /app/share/applications/bae.desktop
+      # Flatpak only exports a MIME type file named after the app ID
+      - mv /app/share/mime/packages/bae-mime.xml /app/share/mime/packages/@APP_ID@.xml
+      - install -Dm644 @APP_ID@.metainfo.xml /app/share/metainfo/@APP_ID@.metainfo.xml
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - build
+          - build-appimage
+          - build-flatpak
+      - type: file
+        path: @APP_ID@.metainfo.xml

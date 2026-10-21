@@ -49,6 +49,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QSet>
+#include <QStandardPaths>
 #include <QUrl>
 
 #include <cstddef>
@@ -1262,13 +1263,27 @@ Qt::ItemFlags BSAModel::flags( const QModelIndex & index ) const
 	return QStandardItemModel::flags( index ) ^ Qt::ItemIsEditable;
 }
 
+QString BSAModel::dragFolderBase()
+{
+	// In a Flatpak, /tmp is private to the sandbox, so files dragged out from there couldn't be
+	// opened by the program they're dropped on. The app's cache folder, ~/.var/app/<id>/cache,
+	// has the same path inside and outside the sandbox.
+	if ( qEnvironmentVariableIsSet( "FLATPAK_ID" ) ) {
+		QString cache = QStandardPaths::writableLocation( QStandardPaths::GenericCacheLocation );
+		if ( !cache.isEmpty() && QDir().mkpath( cache ) )
+			return cache;
+	}
+
+	return QDir::tempPath();
+}
+
 QMimeData * BSAModel::mimeData( const QModelIndexList & indexes ) const
 {
 	if ( !openArchives )
 		return nullptr;
 
 	if ( !dragDir )
-		dragDir.reset( new QTemporaryDir( QDir::tempPath() + "/bae-XXXXXX" ) );
+		dragDir.reset( new QTemporaryDir( dragFolderBase() + "/bae-XXXXXX" ) );
 
 	if ( !dragDir->isValid() ) {
 		qWarning() << "Could not create a temporary folder for dragged files";
