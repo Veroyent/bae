@@ -194,6 +194,10 @@ struct F4Tex
 };
 
 
+//! Decodes a name or text from an archive: ASCII, UTF-8 if valid, otherwise Windows-1252 (Bethesda's tools)
+QString decodeArchiveText( const char * data, int size );
+QString decodeArchiveText( const QByteArray & bytes );
+
 class BSAModel;
 class BSAProxyModel;
 

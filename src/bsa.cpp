@@ -25,6 +25,93 @@ static_assert( sizeof( F4GeneralInfo ) == 36, "F4GeneralInfo must be 36 bytes" )
 static_assert( sizeof( F4TexInfo ) == 24, "F4TexInfo must be 24 bytes" );
 static_assert( sizeof( F4TexChunk ) == 24, "F4TexChunk must be 24 bytes" );
 
+//! Whether the bytes are well-formed UTF-8 (no overlong forms, surrogates or values past U+10FFFF)
+static bool isValidUtf8( const unsigned char * p, int size )
+{
+	int i = 0;
+	while ( i < size ) {
+		quint32 c = p[i];
+		if ( c < 0x80 ) {
+			i++;
+			continue;
+		}
+
+		int length;
+		quint32 minimum;
+		if ( (c & 0xE0) == 0xC0 ) {
+			length = 2; minimum = 0x80; c &= 0x1F;
+		} else if ( (c & 0xF0) == 0xE0 ) {
+			length = 3; minimum = 0x800; c &= 0x0F;
+		} else if ( (c & 0xF8) == 0xF0 ) {
+			length = 4; minimum = 0x10000; c &= 0x07;
+		} else {
+			return false;
+		}
+
+		if ( i + length > size )
+			return false;
+
+		for ( int k = 1; k < length; k++ ) {
+			quint32 next = p[i + k];
+			if ( (next & 0xC0) != 0x80 )
+				return false;
+			c = (c << 6) | (next & 0x3F);
+		}
+
+		if ( c < minimum || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) )
+			return false;
+
+		i += length;
+	}
+	return true;
+}
+
+QString decodeArchiveText( const char * data, int size )
+{
+	const unsigned char * p = reinterpret_cast<const unsigned char *>( data );
+
+	// Plain ASCII, by far the most common case
+	bool ascii = true;
+	for ( int i = 0; i < size && ascii; i++ )
+		ascii = p[i] < 0x80;
+	if ( ascii )
+		return QString::fromLatin1( data, size );
+
+	// Some third-party tools write UTF-8. Windows-1252 text is practically never valid UTF-8
+	// (it would need sequences like "Ã©"), so valid UTF-8 is taken to be UTF-8.
+	if ( isValidUtf8( p, size ) )
+		return QString::fromUtf8( data, size );
+
+	// Bethesda's tools write names in Windows-1252, e.g. "María_F.fuz" in Fallout 4.
+	// It matches Latin-1 except for 0x80-0x9F; the 5 bytes it leaves undefined map to the
+	// matching control characters, as Windows itself does.
+	static const ushort cp1252[32] = {
+		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+		0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+		0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+	};
+
+	QString text;
+	text.reserve( size );
+	for ( int i = 0; i < size; i++ ) {
+		ushort c = p[i];
+		text.append( QChar( (c >= 0x80 && c < 0xA0) ? cp1252[c - 0x80] : c ) );
+	}
+	return text;
+}
+
+QString decodeArchiveText( const QByteArray & bytes )
+{
+	return decodeArchiveText( bytes.constData(), bytes.size() );
+}
+
+//! Decodes a NUL-terminated name, reading no more than maxSize bytes
+static QString decodeArchiveName( const char * data, int maxSize )
+{
+	return decodeArchiveText( data, int( qstrnlen( data, uint( maxSize ) ) ) );
+}
+
 //! Whether the given BA2 version is one we know how to read
 static bool isBA2Version( quint32 version )
 {
@@ -302,7 +389,8 @@ static bool BSAReadSizedString( QFile & bsa, QString & s )
 
 	QByteArray b( len, char( 0 ) );
 	if ( bsa.read( b.data(), len ) == len ) {
-		s = b;
+		// The length includes the terminating NUL
+		s = decodeArchiveName( b.constData(), b.size() );
 		//qDebug() << "bailout on" << __FILE__ << "line" << __LINE__;
 		return true;
 	} else {
@@ -467,7 +555,7 @@ bool BSA::open()
 					if ( strdata.size() != length )
 						throw QString( "name table read" );
 
-					filepaths.append( QString( strdata ) );
+					filepaths.append( decodeArchiveText( strdata ) );
 				}
 			}
 
@@ -627,8 +715,12 @@ bool BSA::open()
 					if ( fileNameIndex >= header.FileNameLength )
 						throw QString( "file name size" );
 
-					QString fileName = (fileNames.data() + fileNameIndex);
-					fileNameIndex += fileName.length() + 1;
+					// Advance by the name's length in bytes: the decoded text can be a different length,
+					// which used to shift every following name onto the wrong file
+					const char * name = fileNames.constData() + fileNameIndex;
+					const int nameBytes = int( qstrnlen( name, header.FileNameLength - fileNameIndex ) );
+					QString fileName = decodeArchiveText( name, nameBytes );
+					fileNameIndex += nameBytes + 1;
 
 					insertFile( folder, fileName, fileInfo.sizeFlags, fileInfo.offset );
 				}
@@ -677,7 +769,7 @@ bool BSA::open()
 				if ( nameOffset[c] >= quint32( fileNames.size() ) )
 					throw QString( "file name offset" );
 
-				QString fname = fileNames.data() + nameOffset[c];
+				QString fname = decodeArchiveName( fileNames.constData() + nameOffset[c], fileNames.size() - int( nameOffset[c] ) );
 				QString dname;
 				int x = fname.lastIndexOf( "\\" );
 				if ( x > 0 ) {
