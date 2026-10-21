@@ -42,6 +42,9 @@ int main(int argc, char *argv[])
 
 	a.setApplicationName( "Bethesda Archive Extractor" );
 	a.setApplicationDisplayName( "B.A.E." );
+#ifdef BAE_VERSION
+	a.setApplicationVersion( BAE_VERSION );
+#endif
 
     w.show();
 

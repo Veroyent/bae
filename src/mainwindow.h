@@ -8,6 +8,8 @@
 #include <QStandardItemModel>
 #include <QSortFilterProxyModel>
 
+#include <functional>
+
 
 class BSA;
 class BSAModel;
@@ -38,6 +40,12 @@ protected slots:
 	//! Applies the filter box text (wildcards allowed) to the tree
 	void applyFilter();
 
+	//! Ticks only the files that match the patterns in the given filter lists (.txt)
+	void applyFilterLists( const QStringList & lists );
+
+	//! Version, supported games, credits and third-party licences
+	void showAbout();
+
 protected:
 	//! Accepts .bsa and .ba2 files dragged onto the window
 	void dragEnterEvent( QDragEnterEvent * event ) override;
@@ -50,6 +58,8 @@ private:
 	void expandForFilter();
 	//! "<first archive>", or "<first archive> and N other files"
 	void updateTitle();
+	//! Ticks the files keep() accepts, unticks the rest, and updates folder rows; returns the number ticked
+	int setFileChecks( const std::function<bool( QStandardItem * )> & keep );
 
 	//! Keeps each open archive alive; deleting a handler closes its archive
 	QList<class ArchiveHandler *> handlers;

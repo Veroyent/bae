@@ -125,8 +125,17 @@
      <string>File</string>
     </property>
     <addaction name="aOpenFile"/>
+    <addaction name="aSelectFromList"/>
+   </widget>
+   <widget class="QMenu" name="mAbout">
+    <property name="title">
+     <string>About</string>
+    </property>
+    <addaction name="aAbout"/>
+    <addaction name="aAboutQt"/>
    </widget>
    <addaction name="mFile"/>
+   <addaction name="mAbout"/>
   </widget>
   <widget class="QToolBar" name="mainToolBar">
    <attribute name="toolBarArea">
@@ -140,6 +149,24 @@
   <action name="aOpenFile">
    <property name="text">
     <string>Open File...</string>
+   </property>
+  </action>
+  <action name="aSelectFromList">
+   <property name="text">
+    <string>Select Files from List...</string>
+   </property>
+   <property name="toolTip">
+    <string>Tick only the files matching the patterns in a text file (you can also drop the file on the window)</string>
+   </property>
+  </action>
+  <action name="aAbout">
+   <property name="text">
+    <string>About B.A.E.</string>
+   </property>
+  </action>
+  <action name="aAboutQt">
+   <property name="text">
+    <string>About Qt</string>
    </property>
   </action>
  </widget>

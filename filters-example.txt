@@ -1,0 +1,23 @@
+# B.A.E. filter list
+#
+# Open your archives, then drop this file on the B.A.E. window (or use
+# File > Select Files from List...). Files matching any line below are ticked;
+# everything else is unticked. Then press Extract.
+#
+# One pattern per line. Blank lines and lines starting with # are ignored.
+# Upper and lower case don't matter.
+#
+#   *        matches any text           *_n.dds    every normal map
+#   ^        anchors the start          ^dlc01     names starting with dlc01
+#   $        anchors the end            .png$      names ending in .png
+#
+# Without anchors, a pattern can match any part of a name.
+#
+# Each pattern is tried against the file name and against every folder name
+# in its path, so "furniture" ticks all files inside any folder whose name
+# contains "furniture". A pattern with a slash is matched against the whole
+# path instead, e.g.  textures/armor/*
+
+*_n.dds
+.png$
+*.lod

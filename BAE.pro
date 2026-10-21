@@ -5,6 +5,12 @@
 TEMPLATE = app
 TARGET = bae
 
+# Shown in the About window; on Windows also in the .exe's Properties > Details
+VERSION = 0.12.0
+DEFINES += BAE_VERSION=\\\"$$VERSION\\\"
+QMAKE_TARGET_PRODUCT = "B.A.E."
+QMAKE_TARGET_DESCRIPTION = "Bethesda Archive Extractor"
+
 QT += core gui widgets
 
 CONFIG += c++11 zlib lz4
@@ -42,9 +48,11 @@ FORMS += ui/mainwindow.ui \
 # so no image format plugin is needed at runtime.
 RC_ICONS = res/bae.ico
 
-# Other platforms have no executable icon: the window icon is set at runtime
+# The icon as a PNG, for the About window and, on other platforms, the window icon
+# (PNG support is built into Qt, so this needs no plugin either)
+RESOURCES += res/bae.qrc
+
 !win32 {
-	RESOURCES += res/bae.qrc
 	HEADERS += lib/dxgi_compat.h
 }
 
