@@ -50,6 +50,21 @@ static QStringList filterListsInDrag( const QMimeData * mime )
 	return filesInDrag( mime, { "txt" } );
 }
 
+//! The filter box's text as a case-insensitive pattern that can match any part of a name; * and ? are wildcards
+static QRegularExpression filterBoxPattern( const QString & text )
+{
+	QString regex;
+	for ( const QChar c : text ) {
+		if ( c == '*' )
+			regex += ".*";
+		else if ( c == '?' )
+			regex += '.';
+		else
+			regex += QRegularExpression::escape( QString( c ) );
+	}
+	return QRegularExpression( regex, QRegularExpression::CaseInsensitiveOption );
+}
+
 //! One line of a filter list
 struct FileFilter
 {
@@ -107,7 +122,7 @@ static QList<FileFilter> readFilterList( const QString & path, QString * error )
 //! Whether a file (its path inside the archive, e.g. "textures/dlc01/x.dds") matches any filter
 static bool matchesFilters( const QString & path, const QList<FileFilter> & filters )
 {
-	const QStringList names = path.split( '/', QString::SkipEmptyParts );
+	const QStringList names = path.split( '/', Qt::SkipEmptyParts );
 	const QString trimmedPath = names.join( '/' );
 
 	for ( const FileFilter & filter : filters ) {
@@ -231,7 +246,7 @@ void MainWindow::applyFilter()
 	QString text = ui->txtFilter->text().trimmed();
 	text.replace( "\\", "/" );
 
-	archiveProxyModel->setFilterRegExp( text.isEmpty() ? QRegExp() : QRegExp( text, Qt::CaseInsensitive, QRegExp::Wildcard ) );
+	archiveProxyModel->setFilterRegularExpression( text.isEmpty() ? QRegularExpression() : filterBoxPattern( text ) );
 
 	expandForFilter();
 }
@@ -484,7 +499,6 @@ void MainWindow::openFile( const QString & file )
 {
 	// Clear models and connections
 	archiveModel->clear();
-	archiveProxyModel->clear();
 	archiveProxyModel->setSourceModel( emptyModel );
 	archiveView->setModel( emptyModel );
 	archiveView->setSortingEnabled( false );

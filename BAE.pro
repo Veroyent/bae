@@ -13,7 +13,8 @@ QMAKE_TARGET_DESCRIPTION = "Bethesda Archive Extractor"
 
 QT += core gui widgets
 
-CONFIG += c++11 zlib lz4
+# Builds with Qt 5.15 (Windows, AppImage) or Qt 6 (Flatpak); Qt 6 needs C++17
+CONFIG += c++17 zlib lz4
 
 INCLUDEPATH += src lib
 
@@ -153,9 +154,6 @@ lz4 {
 	QMAKE_CXXFLAGS_DEBUG -= -O0 -g
 	QMAKE_CXXFLAGS_DEBUG *= -Og -g3
 	QMAKE_CXXFLAGS_RELEASE *= -O3
-
-	# C++11 Support
-	QMAKE_CXXFLAGS_RELEASE *= -std=c++11
 
 	#  Extension flags (x86 only; they don't exist on ARM)
 	contains( QT_ARCH, x86_64 )|contains( QT_ARCH, i386 ) {

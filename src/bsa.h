@@ -279,7 +279,7 @@ public:
 	uint ownerId( const QString & ) const override final;
 	//! See QFileInfo::owner().
 	QString owner( const QString & ) const override final;
-	//! See QFileInfo::created().
+	//! See QFileInfo::birthTime() (or lastModified() where creation times aren't recorded).
 	QDateTime fileTime( const QString & ) const override final;
 	//! See QFileInfo::absoluteFilePath().
 	QString getAbsoluteFilePath( const QString & ) const override final;
@@ -428,8 +428,6 @@ public:
 	BSAProxyModel( QObject * parent = nullptr );
 
 	void setFiletypes( QStringList types );
-
-	void resetFilter();
 
 public slots:
 	void setFilterByNameOnly( bool nameOnly );
