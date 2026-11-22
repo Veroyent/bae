@@ -87,10 +87,11 @@ unix:!macx {
 zlib {
 	INCLUDEPATH += lib/zlib
 
+	# zlib's gz*.c (reading and writing .gz files) are left out: BAE doesn't use them, and with
+	# no configure step they call read()/lseek()/close() undeclared, which GCC 14 and later reject
 	HEADERS += \
 		lib/zlib/crc32.h \
 		lib/zlib/deflate.h \
-		lib/zlib/gzguts.h \
 		lib/zlib/inffast.h \
 		lib/zlib/inffixed.h \
 		lib/zlib/inflate.h \
@@ -105,10 +106,6 @@ zlib {
 		lib/zlib/compress.c \
 		lib/zlib/crc32.c \
 		lib/zlib/deflate.c \
-		lib/zlib/gzclose.c \
-		lib/zlib/gzlib.c \
-		lib/zlib/gzread.c \
-		lib/zlib/gzwrite.c \
 		lib/zlib/infback.c \
 		lib/zlib/inffast.c \
 		lib/zlib/inflate.c \
@@ -154,6 +151,10 @@ lz4 {
 	QMAKE_CXXFLAGS_DEBUG -= -O0 -g
 	QMAKE_CXXFLAGS_DEBUG *= -Og -g3
 	QMAKE_CXXFLAGS_RELEASE *= -O3
+
+	#  The only C files are the bundled libraries (zlib, LZ4). zlib's old-style C floods the
+	#  build log with warnings, hiding anything useful; errors are still reported.
+	QMAKE_CFLAGS_WARN_ON = -w
 
 	#  Extension flags (x86 only; they don't exist on ARM)
 	contains( QT_ARCH, x86_64 )|contains( QT_ARCH, i386 ) {
