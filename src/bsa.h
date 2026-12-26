@@ -406,6 +406,7 @@ public:
 	Qt::ItemFlags flags( const QModelIndex & index ) const override;
 
 	//! Extracts the dragged files to a temporary folder and returns their paths as URLs
+	//! (on Linux, with KDE's drag formats as well; see KdeDrag)
 	QMimeData * mimeData( const QModelIndexList & indexes ) const override;
 	QStringList mimeTypes() const override;
 	//! Copy only: a "move" would make the view remove the dragged rows

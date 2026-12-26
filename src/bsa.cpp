@@ -37,6 +37,10 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "bsa.h"
 #include "dds.h"
+#ifdef BAE_KDE_DRAG
+#include "kdedrag.h"
+#include <QWidget>
+#endif
 #include "zlib/zlib.h"
 #include "lz4/lib/lz4.h"
 #include "lz4/lib/lz4frame.h"
@@ -1296,6 +1300,7 @@ QMimeData * BSAModel::mimeData( const QModelIndexList & indexes ) const
 	QGuiApplication::setOverrideCursor( Qt::WaitCursor );
 
 	QList<QUrl> urls;
+	QStringList files;
 	QSet<QString> done;
 	for ( const QModelIndex & index : indexes ) {
 		// Files only: folder rows have children, and dragging folders isn't supported
@@ -1322,9 +1327,10 @@ QMimeData * BSAModel::mimeData( const QModelIndexList & indexes ) const
 		QDir().mkpath( QFileInfo( target ).path() );
 
 		QFile out( target );
-		if ( out.open( QIODevice::WriteOnly ) && out.write( data ) == data.size() )
+		if ( out.open( QIODevice::WriteOnly ) && out.write( data ) == data.size() ) {
 			urls.append( QUrl::fromLocalFile( target ) );
-		else
+			files.append( target );
+		} else
 			qWarning() << "Could not write" << target;
 	}
 
@@ -1335,6 +1341,10 @@ QMimeData * BSAModel::mimeData( const QModelIndexList & indexes ) const
 
 	auto mime = new QMimeData;
 	mime->setUrls( urls );
+#ifdef BAE_KDE_DRAG
+	// Lets Dolphin and the Plasma desktop take the files without their Copy/Move/Link menu
+	KdeDrag::addTo( mime, files, qobject_cast<QWidget *>( QObject::parent() ) );
+#endif
 	return mime;
 }
 

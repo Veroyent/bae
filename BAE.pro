@@ -79,6 +79,15 @@ unix:!macx {
 	INSTALLS += target desktop icon mime
 }
 
+# Linux: KDE's Dolphin and Plasma desktop show a Copy/Move/Link menu for every file dropped
+# on them. Dragging out of BAE avoids it the way Ark does, over D-Bus (QtDBus is part of qtbase)
+unix:!macx:qtHaveModule( dbus ) {
+	QT += dbus
+	DEFINES += BAE_KDE_DRAG
+	HEADERS += src/kdedrag.h
+	SOURCES += src/kdedrag.cpp
+}
+
 
 ###############################
 ## DEPENDENCY SCOPES
